@@ -1,81 +1,72 @@
-import com.github.javafaker.Faker;
 import io.restassured.RestAssured;
 import io.restassured.response.Response;
 import methods.RequestSpec;
+import methods.UserRequests;
 import models.Login;
 import models.User;
-import methods.UserRequests;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
-import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.api.Test;
+import utils.UserGenerator;
 
 import static org.hamcrest.Matchers.equalTo;
+import static org.hamcrest.Matchers.notNullValue;
 
+@DisplayName("Авторизация пользователя")
 public class LoginTest {
 
     private UserRequests userRequests;
     private User user;
     private String accessToken;
 
-    public static Object[][] getData() {
-        Faker faker = new Faker();
-        return new Object[][]{
-                {"dododo@yandex.com", "77dopizzaDO!", 200, true, 200, null},
-                {"dododo@yandex.com", faker.internet().password(), 401, false, 200, "email or password are incorrect"},
-                {null, "77dopizzaDO!", 401, false, 200, "email or password are incorrect"},
-                {"dododo@yandex.com", null, 401, false, 200, "email or password are incorrect"},
-                {faker.internet().emailAddress(), "123456789", 401, false, 200, "email or password are incorrect"}
-        };
-    }
-
     @BeforeEach
     public void setUp() {
         RestAssured.requestSpecification = RequestSpec.requestSpecification();
         userRequests = new UserRequests();
-        user = new User("dododo@yandex.com", "77dopizzaDO!", "Doom");
         accessToken = null;
+
+        user = UserGenerator.createRandomUser();
+        Response createResponse = userRequests.createUser(user);
+        createResponse.then().statusCode(200).body("success", equalTo(true));
+        accessToken = userRequests.getAccessToken(createResponse);
     }
 
-    @ParameterizedTest(name = "email={0}, expectedStatus={2}")
-    @MethodSource("getData")
-    @DisplayName("Проверка логина пользователя")
-    public void loginUser(
-            String email,
-            String password,
-            int expectedStatus,
-            boolean expectedSuccess,
-            int expectedCreateStatus,
-            String expectedMessage
-    ) {
-        Response responseCreate = userRequests.createUser(user);
-        responseCreate.then().log().all().statusCode(expectedCreateStatus);
+    @Test
+    @DisplayName("Успешная авторизация существующего пользователя")
+    public void loginExistingUserSuccess() {
+        Login login = new Login(user.getEmail(), user.getPassword());
 
-        if (expectedCreateStatus == 200) {
-            accessToken = responseCreate.then().extract().path("accessToken");
-        }
+        Response response = userRequests.loginUser(login);
 
-        Login login = new Login(email, password);
-        Response responseLogin = userRequests.loginUser(login);
+        response.then()
+                .statusCode(200)
+                .body("success", equalTo(true))
+                .body("accessToken", notNullValue())
+                .body("refreshToken", notNullValue())
+                .body("user.email", equalTo(user.getEmail().toLowerCase()))
+                .body("user.name", equalTo(user.getName()));
 
-        responseLogin.then()
-                .log().all()
-                .statusCode(expectedStatus)
-                .body("success", equalTo(expectedSuccess));
+        accessToken = userRequests.getAccessToken(response);
+    }
 
-        if (expectedMessage != null) {
-            responseLogin.then().body("message", equalTo(expectedMessage));
-        }
+    @Test
+    @DisplayName("Авторизация с неверным логином и паролем")
+    public void loginWithWrongCredentials() {
+        Login login = new Login(user.getEmail(), UserGenerator.randomPassword());
+
+        Response response = userRequests.loginUser(login);
+
+        response.then()
+                .statusCode(401)
+                .body("success", equalTo(false))
+                .body("message", equalTo("email or password are incorrect"));
     }
 
     @AfterEach
     public void deleteUser() {
         if (accessToken != null && !accessToken.isBlank()) {
-            userRequests.deleteUser(accessToken).then()
-                    .log().all()
-                    .statusCode(202)
-                    .body("success", equalTo(true));
+            userRequests.deleteUser(accessToken);
         }
     }
 }

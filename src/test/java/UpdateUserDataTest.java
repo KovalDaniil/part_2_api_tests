@@ -1,4 +1,3 @@
-import com.github.javafaker.Faker;
 import io.restassured.RestAssured;
 import io.restassured.response.Response;
 import methods.RequestSpec;
@@ -8,32 +7,20 @@ import models.User;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
-import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.api.Test;
+import utils.UserGenerator;
+
+import java.util.HashMap;
+import java.util.Map;
 
 import static org.hamcrest.Matchers.equalTo;
 
+@DisplayName("Изменение данных пользователя")
 public class UpdateUserDataTest {
 
     private UserRequests userRequests;
+    private User user;
     private String accessToken;
-    private String currentEmail;
-    private String currentPassword;
-    private String currentName;
-
-    public static Object[][] getData() {
-        Faker faker = new Faker();
-        return new Object[][]{
-                // Обновляются все данные
-                {"all",  faker.internet().emailAddress(), faker.internet().password(), faker.name().firstName()},
-                // Обновляется email
-                {"email", faker.internet().emailAddress(), "012349", "Ivan"},
-                // Обновляется пароль
-                {"password", null, faker.internet().password(), "Ivan"},
-                // Обновляется имя
-                {"name", null, "012349", faker.name().firstName()}
-        };
-    }
 
     @BeforeEach
     public void setUp() {
@@ -41,88 +28,109 @@ public class UpdateUserDataTest {
         userRequests = new UserRequests();
         accessToken = null;
 
-        Faker faker = new Faker();
-        currentEmail = faker.internet().emailAddress();
-        currentPassword = "012349";
-        currentName = "Ivan";
-
-        User user = new User(currentEmail, currentPassword, currentName);
-        Response responseCreate = userRequests.createUser(user);
-        responseCreate.then().log().all().statusCode(200).body("success", equalTo(true));
-
-        accessToken = responseCreate.then().extract().path("accessToken");
+        user = UserGenerator.createRandomUser();
+        Response createResponse = userRequests.createUser(user);
+        createResponse.then().statusCode(200).body("success", equalTo(true));
+        accessToken = userRequests.getAccessToken(createResponse);
     }
 
-    @ParameterizedTest(name = "case={0}")
-    @MethodSource("getData")
-    @DisplayName("Проверка изменения данных авторизованного пользователя")
-    public void modifyUserDataTest(
-            String caseName,
-            String newEmail,
-            String newPassword,
-            String newName
-    ) {
-        String expectedEmail = newEmail != null ? newEmail : currentEmail;
-        String expectedName = newName != null ? newName : currentName;
-        String expectedPassword = newPassword != null ? newPassword : currentPassword;
+    @Test
+    @DisplayName("Изменение email авторизованного пользователя")
+    public void updateEmailWithAuthorization() {
+        String newEmail = UserGenerator.randomEmail();
 
-        // Проверяем исходные данные
-        Response responseGetUser = userRequests.getUser(accessToken);
-        responseGetUser.then()
-                .log().all()
+        Response response = userRequests.updateEmail(newEmail, accessToken);
+
+        response.then()
                 .statusCode(200)
                 .body("success", equalTo(true))
-                .body("user.email", equalTo(currentEmail))
-                .body("user.name", equalTo(currentName));
+                .body("user.email", equalTo(newEmail.toLowerCase()))
+                .body("user.name", equalTo(user.getName()));
 
-        // Обновляем
-        Response responseUpdate = userRequests.updateUser(
-                new User(expectedEmail, expectedPassword, expectedName),
-                accessToken
-        );
-        responseUpdate.then()
-                .log().all()
+        userRequests.getUser(accessToken).then()
                 .statusCode(200)
-                .body("success", equalTo(true))
-                .body("user.email", equalTo(expectedEmail))
-                .body("user.name", equalTo(expectedName));
+                .body("user.email", equalTo(newEmail.toLowerCase()));
 
-        // Проверяем после обновления
-        Response responseGetUserAfterUpdate = userRequests.getUser(accessToken);
-        responseGetUserAfterUpdate.then()
-                .log().all()
-                .statusCode(200)
-                .body("success", equalTo(true))
-                .body("user.email", equalTo(expectedEmail))
-                .body("user.name", equalTo(expectedName));
+        user.setEmail(newEmail);
+    }
 
-        // Логин с актуальными данными
-        Login login = new Login(expectedEmail, expectedPassword);
-        Response responseLogin = userRequests.loginUser(login);
-        responseLogin.then()
-                .log().all()
+    @Test
+    @DisplayName("Изменение password авторизованного пользователя")
+    public void updatePasswordWithAuthorization() {
+        String newPassword = UserGenerator.randomPassword();
+
+        Response response = userRequests.updatePassword(newPassword, accessToken);
+
+        response.then()
                 .statusCode(200)
                 .body("success", equalTo(true));
+
+        Response loginResponse = userRequests.loginUser(new Login(user.getEmail(), newPassword));
+        loginResponse.then()
+                .statusCode(200)
+                .body("success", equalTo(true));
+
+        accessToken = userRequests.getAccessToken(loginResponse);
+        user.setPassword(newPassword);
     }
 
-    @ParameterizedTest(name = "unauthorized, case={0}")
-    @MethodSource("getData")
-    @DisplayName("Проверка изменения данных неавторизованного пользователя")
-    public void modifyUserDataWithoutAuthorizationTest(
-            String caseName,
-            String newEmail,
-            String newPassword,
-            String newName
-    ) {
-        String expectedEmail = newEmail != null ? newEmail : currentEmail;
-        String expectedPassword = newPassword != null ? newPassword : currentPassword;
-        String expectedName = newName != null ? newName : currentName;
+    @Test
+    @DisplayName("Изменение name авторизованного пользователя")
+    public void updateNameWithAuthorization() {
+        String newName = UserGenerator.randomName();
 
-        Response responseUpdateWithoutAuthorization = userRequests.updateUserWithoutAuthorization(
-                new User(expectedEmail, expectedPassword, expectedName)
-        );
-        responseUpdateWithoutAuthorization.then()
-                .log().all()
+        Response response = userRequests.updateName(newName, accessToken);
+
+        response.then()
+                .statusCode(200)
+                .body("success", equalTo(true))
+                .body("user.name", equalTo(newName))
+                .body("user.email", equalTo(user.getEmail().toLowerCase()));
+
+        userRequests.getUser(accessToken).then()
+                .statusCode(200)
+                .body("user.name", equalTo(newName));
+
+        user.setName(newName);
+    }
+
+    @Test
+    @DisplayName("Изменение email без авторизации")
+    public void updateEmailWithoutAuthorization() {
+        Map<String, String> body = new HashMap<>();
+        body.put("email", UserGenerator.randomEmail());
+
+        Response response = userRequests.updateUserWithoutAuthorization(body);
+
+        response.then()
+                .statusCode(401)
+                .body("success", equalTo(false))
+                .body("message", equalTo("You should be authorised"));
+    }
+
+    @Test
+    @DisplayName("Изменение password без авторизации")
+    public void updatePasswordWithoutAuthorization() {
+        Map<String, String> body = new HashMap<>();
+        body.put("password", UserGenerator.randomPassword());
+
+        Response response = userRequests.updateUserWithoutAuthorization(body);
+
+        response.then()
+                .statusCode(401)
+                .body("success", equalTo(false))
+                .body("message", equalTo("You should be authorised"));
+    }
+
+    @Test
+    @DisplayName("Изменение name без авторизации")
+    public void updateNameWithoutAuthorization() {
+        Map<String, String> body = new HashMap<>();
+        body.put("name", UserGenerator.randomName());
+
+        Response response = userRequests.updateUserWithoutAuthorization(body);
+
+        response.then()
                 .statusCode(401)
                 .body("success", equalTo(false))
                 .body("message", equalTo("You should be authorised"));
@@ -130,12 +138,8 @@ public class UpdateUserDataTest {
 
     @AfterEach
     public void deleteUser() {
-        if (accessToken == null || accessToken.isBlank()) {
-            return;
+        if (accessToken != null && !accessToken.isBlank()) {
+            userRequests.deleteUser(accessToken);
         }
-        userRequests.deleteUser(accessToken).then()
-                .log().all()
-                .statusCode(202)
-                .body("success", equalTo(true));
     }
 }

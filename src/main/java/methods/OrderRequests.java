@@ -10,32 +10,42 @@ import static io.restassured.RestAssured.given;
 
 public class OrderRequests {
 
-    @Step("Получить данные об ингредиентах")
-    public Response getIngredient(){
+    @Step("Получение ингредиентов")
+    public Response getIngredients() {
         return given()
+                .when()
                 .get(INGREDIENTS);
     }
 
-    @Step("Создать заказ")
-    public Response createOrder(Order order){
+    @Step("Создание заказа без авторизации")
+    public Response createOrder(Order order) {
         return given()
-                .header("Content-type", "application/json")
-                .and()
                 .body(order)
                 .when()
                 .post(ORDERS);
     }
 
-    @Step("Получить заказы конкретного авторизованного пользователя")
-    public Response getOrderUser(String token){
+    @Step("Создание заказа с авторизацией")
+    public Response createOrderWithAuth(Order order, String token) {
         return given()
                 .header("Authorization", token)
+                .body(order)
+                .when()
+                .post(ORDERS);
+    }
+
+    @Step("Получение заказов пользователя")
+    public Response getUserOrders(String token) {
+        return given()
+                .header("Authorization", token)
+                .when()
                 .get(ORDERS);
     }
 
-    @Step("Получить заказы не авторизованного пользователя")
-    public Response getOrderUserWithoutAuthorization(){
+    @Step("Получение заказов без авторизации")
+    public Response getUserOrdersWithoutAuthorization() {
         return given()
+                .when()
                 .get(ORDERS);
     }
 }

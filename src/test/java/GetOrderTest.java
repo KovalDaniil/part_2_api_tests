@@ -1,75 +1,78 @@
-import methods.RequestSpec;
-import com.github.javafaker.Faker;
 import io.restassured.RestAssured;
 import io.restassured.response.Response;
-import models.User;
 import methods.OrderRequests;
+import methods.RequestSpec;
 import methods.UserRequests;
+import models.Order;
+import models.User;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.MethodSource;
+import utils.UserGenerator;
+
+import java.util.ArrayList;
+import java.util.List;
 
 import static org.hamcrest.Matchers.equalTo;
+import static org.hamcrest.Matchers.greaterThanOrEqualTo;
+import static org.hamcrest.Matchers.hasItem;
 import static org.hamcrest.Matchers.notNullValue;
 
+@DisplayName("Получение заказов пользователя")
 public class GetOrderTest {
 
     private UserRequests userRequests;
     private OrderRequests orderRequests;
     private String accessToken;
 
-    public static Object[][] getData() {
-        Faker faker = new Faker();
-        return new Object[][]{
-                {faker.internet().emailAddress(), faker.internet().password(), faker.name().firstName()},
-                {faker.internet().emailAddress(), faker.internet().password(), faker.name().firstName()},
-                {faker.internet().emailAddress(), faker.internet().password(), faker.name().firstName()}
-        };
-    }
-
     @BeforeEach
     public void setUp() {
         RestAssured.requestSpecification = RequestSpec.requestSpecification();
-        orderRequests = new OrderRequests();
         userRequests = new UserRequests();
+        orderRequests = new OrderRequests();
         accessToken = null;
     }
 
-    @ParameterizedTest(name = "email={0}, name={2}")
-    @MethodSource("getData")
-    @DisplayName("Проверка получения заказов авторизованного пользователя")
-    public void getOrderTest(String email, String password, String name) {
-        User user = new User(email, password, name);
+    @Test
+    @DisplayName("Получение заказов авторизованным пользователем")
+    public void getOrdersAuthorizedUser() {
+        User user = UserGenerator.createRandomUser();
+        Response createUserResponse = userRequests.createUser(user);
+        createUserResponse.then().statusCode(200).body("success", equalTo(true));
+        accessToken = userRequests.getAccessToken(createUserResponse);
 
-        Response responseCreate = userRequests.createUser(user);
-        responseCreate.then()
-                .log().all()
-                .statusCode(200)
-                .body("success", equalTo(true));
+        Response ingredientsResponse = orderRequests.getIngredients();
+        List<String> ingredientIds = new ArrayList<>(
+                ingredientsResponse.then().statusCode(200).extract().path("data._id")
+        );
 
-        accessToken = responseCreate.then()
-                .extract()
-                .path("accessToken");
-
-        Response responseGetOrder = orderRequests.getOrderUser(accessToken);
-        responseGetOrder.then()
-                .log().all()
+        Order order = new Order(List.of(ingredientIds.get(0), ingredientIds.get(1)));
+        Response createOrderResponse = orderRequests.createOrderWithAuth(order, accessToken);
+        int orderNumber = createOrderResponse.then()
                 .statusCode(200)
                 .body("success", equalTo(true))
-                .body("orders.total", notNullValue());
+                .extract()
+                .path("order.number");
+
+        Response response = orderRequests.getUserOrders(accessToken);
+
+        response.then()
+                .statusCode(200)
+                .body("success", equalTo(true))
+                .body("orders", notNullValue())
+                .body("orders.size()", greaterThanOrEqualTo(1))
+                .body("orders.number", hasItem(orderNumber))
+                .body("total", notNullValue())
+                .body("totalToday", notNullValue());
     }
 
     @Test
-    @DisplayName("Проверка получения заказов неавторизованного пользователя")
-    public void getOrderWithoutAuthorization() {
-        Response responseGetOrderWithoutAuthorization =
-                orderRequests.getOrderUserWithoutAuthorization();
+    @DisplayName("Получение заказов неавторизованным пользователем")
+    public void getOrdersUnauthorizedUser() {
+        Response response = orderRequests.getUserOrdersWithoutAuthorization();
 
-        responseGetOrderWithoutAuthorization.then()
-                .log().all()
+        response.then()
                 .statusCode(401)
                 .body("success", equalTo(false))
                 .body("message", equalTo("You should be authorised"));
@@ -77,14 +80,8 @@ public class GetOrderTest {
 
     @AfterEach
     public void deleteUser() {
-        if (accessToken == null || accessToken.isBlank()) {
-            return;
+        if (accessToken != null && !accessToken.isBlank()) {
+            userRequests.deleteUser(accessToken);
         }
-
-        Response responseDelete = userRequests.deleteUser(accessToken);
-        responseDelete.then()
-                .log().all()
-                .statusCode(202)
-                .body("success", equalTo(true));
     }
 }

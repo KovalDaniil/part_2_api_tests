@@ -1,70 +1,107 @@
-import methods.RequestSpec;
-import com.github.javafaker.Faker;
 import io.restassured.RestAssured;
 import io.restassured.response.Response;
-import models.User;
+import methods.RequestSpec;
 import methods.UserRequests;
+import models.User;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
-import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.api.Test;
+import utils.UserGenerator;
 
 import static org.hamcrest.Matchers.equalTo;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.hamcrest.Matchers.notNullValue;
 
+@DisplayName("Создание пользователя")
 public class CreateUserTest {
 
     private UserRequests userRequests;
     private String accessToken;
 
-    public static Object[][] getData() {
-        Faker faker = new Faker();
-        return new Object[][]{
-                {faker.internet().emailAddress(), faker.internet().password(), faker.name().firstName()},
-                {faker.internet().emailAddress(), faker.internet().password(), faker.name().firstName()},
-                {faker.internet().emailAddress(), faker.internet().password(), faker.name().firstName()}
-        };
-    }
-
     @BeforeEach
     public void setUp() {
         RestAssured.requestSpecification = RequestSpec.requestSpecification();
         userRequests = new UserRequests();
+        accessToken = null;
     }
 
-    @ParameterizedTest(name = "email={0}, name={2}")
-    @MethodSource("getData")
-    @DisplayName("Проверка создания пользователя")
-    public void createUser(String email, String password, String name) {
-        User user = new User(email, password, name);
+    @Test
+    @DisplayName("Успешное создание уникального пользователя")
+    public void createUniqueUserSuccess() {
+        User user = UserGenerator.createRandomUser();
 
-        Response responseCreate = userRequests.createUser(user);
+        Response response = userRequests.createUser(user);
 
-        responseCreate.then()
-                .log().all()
+        response.then()
                 .statusCode(200)
-                .assertThat()
-                .body("success", equalTo(true));
+                .body("success", equalTo(true))
+                .body("user.email", equalTo(user.getEmail().toLowerCase()))
+                .body("user.name", equalTo(user.getName()))
+                .body("accessToken", notNullValue())
+                .body("refreshToken", notNullValue());
 
-        accessToken = responseCreate.then()
-                .extract()
-                .path("accessToken");
+        accessToken = userRequests.getAccessToken(response);
+    }
 
-        assertNotNull(accessToken, "accessToken should not be null");
+    @Test
+    @DisplayName("Создание уже зарегистрированного пользователя")
+    public void createAlreadyRegisteredUser() {
+        User user = UserGenerator.createRandomUser();
+
+        Response firstResponse = userRequests.createUser(user);
+        firstResponse.then().statusCode(200).body("success", equalTo(true));
+        accessToken = userRequests.getAccessToken(firstResponse);
+
+        Response secondResponse = userRequests.createUser(user);
+        secondResponse.then()
+                .statusCode(403)
+                .body("success", equalTo(false))
+                .body("message", equalTo("User already exists"));
+    }
+
+    @Test
+    @DisplayName("Создание пользователя без email")
+    public void createUserWithoutEmail() {
+        User user = new User(null, UserGenerator.randomPassword(), UserGenerator.randomName());
+
+        Response response = userRequests.createUser(user);
+
+        response.then()
+                .statusCode(403)
+                .body("success", equalTo(false))
+                .body("message", equalTo("Email, password and name are required fields"));
+    }
+
+    @Test
+    @DisplayName("Создание пользователя без password")
+    public void createUserWithoutPassword() {
+        User user = new User(UserGenerator.randomEmail(), null, UserGenerator.randomName());
+
+        Response response = userRequests.createUser(user);
+
+        response.then()
+                .statusCode(403)
+                .body("success", equalTo(false))
+                .body("message", equalTo("Email, password and name are required fields"));
+    }
+
+    @Test
+    @DisplayName("Создание пользователя без name")
+    public void createUserWithoutName() {
+        User user = new User(UserGenerator.randomEmail(), UserGenerator.randomPassword(), null);
+
+        Response response = userRequests.createUser(user);
+
+        response.then()
+                .statusCode(403)
+                .body("success", equalTo(false))
+                .body("message", equalTo("Email, password and name are required fields"));
     }
 
     @AfterEach
     public void deleteUser() {
-        if (accessToken == null || accessToken.isBlank()) {
-            return;
+        if (accessToken != null && !accessToken.isBlank()) {
+            userRequests.deleteUser(accessToken);
         }
-
-        Response responseDelete = userRequests.deleteUser(accessToken);
-
-        responseDelete.then()
-                .log().all()
-                .statusCode(202)
-                .body("success", equalTo(true));
     }
 }
